@@ -6,10 +6,17 @@ members = ["crates/*"]
 edition = "2021"
 license = "MIT"
 
-# Transitive dep of gpui (via zed-async-tar). 0.2.3 breaks against modern
-# libc (ENOATTR removed on Linux); vendored with the upstream-style fix.
+# Rune is pre-release: every Rune line (the crate and its patched forks)
+# must use the same URL and rev. See rune-ref README "Add it".
 [patch.crates-io]
-xattr = { path = "vendor/xattr" }
+winit = { git = "https://github.com/anomalyco/rune", rev = "fde24b22430e2e895693c9f23e1095456ded2468" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "fde24b22430e2e895693c9f23e1095456ded2468" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "fde24b22430e2e895693c9f23e1095456ded2468" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "fde24b22430e2e895693c9f23e1095456ded2468" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "fde24b22430e2e895693c9f23e1095456ded2468" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "fde24b22430e2e895693c9f23e1095456ded2468" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "fde24b22430e2e895693c9f23e1095456ded2468" }
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "fde24b22430e2e895693c9f23e1095456ded2468" }
 
 # Dev-profile speed: the engine's numeric hot paths (paint, text
 # shaping/raster, layout, css, parsing, image, deflate, net, tls) get

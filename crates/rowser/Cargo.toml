@@ -5,8 +5,5 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-gpui = "=0.2.2"
-# Type shim only: gpui::RenderImage wraps image::Frame. Used to hand our
-# renderer's BGRA bytes to GPUI — never for decoding.
-image = "0.25"
+rune = { git = "https://github.com/anomalyco/rune", rev = "fde24b22430e2e895693c9f23e1095456ded2468" }
 rowser-ipc = { path = "../rowser-ipc" }
