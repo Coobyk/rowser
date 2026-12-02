@@ -177,7 +177,7 @@ fn inspector_ignores_late_dom_from_inactive_tab() {
     let mut view = test_view();
     view.inspector = true;
     view.dom_dump = "<active>".into();
-    assert!(view.drain_events([(8, TabEvent::Msg(ToBrowser::DomDump("<background>".into())))]));
+    assert!(!view.drain_events([(8, TabEvent::Msg(ToBrowser::DomDump("<background>".into())))]));
     assert_eq!(view.dom_dump, "<active>");
     assert!(view.drain_events([(7, TabEvent::Msg(ToBrowser::DomDump("<new>".into())))]));
     assert_eq!(view.dom_dump, "<new>");
@@ -201,7 +201,7 @@ fn headless_ctrl_l_edits_and_enter_commits_url() {
     let state = test_view();
     let mut rt = test_runtime(state);
     rt.frame(0.0);
-    rt.key(KeyEvent { key: Key::Command('l'), mods: Mods::default() });
+    rt.key(KeyEvent { key: Key::Command('l'), mods: Mods { cmd: true, ctrl: true, ..Mods::default() } });
     rt.frame(1.0 / 60.0);
     assert!(rt.state.url_editing);
     assert_eq!(rt.state.url_cursor, rt.state.url_len());

@@ -1,6 +1,7 @@
-use crate::state::{inspector_lines, narrow_tab_width, BrowserView, CHROME_PX, INSPECTOR_PX};
+use crate::state::{inspector_lines, narrow_tab_width, BrowserView, INSPECTOR_PX};
 use rowser_ipc::ToRenderer;
-use rune::{col, el, row, text, type_, Color, Cursor, Cx, El, Phase, ScrollSpec, SurfaceFit};
+use rune::tok::type_;
+use rune::{col, el, row, text, Color, Cursor, Cx, El, Phase, ScrollSpec, SurfaceFit};
 
 pub fn rgb(hex: u32) -> Color {
     rune::color::hex(&format!("#{hex:06x}")).unwrap()
@@ -124,7 +125,7 @@ fn tab_strip(s: &BrowserView, window_w: f32) -> El {
 
 fn nav_bar(s: &BrowserView) -> El {
     let active = s.active_tab();
-    let starred = s.bookmarks.contains(&active.url);
+    let starred = s.bookmarks.contains_current(&active.url);
     let can_back = active.hist > 0;
     let can_forward = active.hist + 1 < active.history.len();
     row()
@@ -262,7 +263,6 @@ fn webview(s: &BrowserView) -> El {
                         s.tabs[i].send(&ToRenderer::Select { x0, y0, x1, y1 });
                     }
                 }
-                _ => {}
             }
         })
         .on_wheel(|s: &mut BrowserView, e, _tx| {

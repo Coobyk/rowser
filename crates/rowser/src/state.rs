@@ -28,8 +28,6 @@ pub fn new_tab_location(id: usize, initial_url: Option<&str>) -> (String, bool) 
     (url, initial_url.is_none())
 }
 
-pub fn is_new_tab_url(url: &str, id: usize) -> bool { url == format!("rowser://newtab/{id}") }
-
 pub fn narrow_tab_width(viewport: f32, rem: f32, count: usize) -> Option<f32> {
     if count <= 1 { return None; }
     // Budget for the strip padding, new-tab button, and gap after each chip.
@@ -298,7 +296,6 @@ impl BrowserView {
     }
 
     pub fn active_tab(&self) -> &Tab { &self.tabs[self.active] }
-    pub fn active_tab_mut(&mut self) -> &mut Tab { &mut self.tabs[self.active] }
 
     fn spawn_renderer() -> Option<(Child, UnixStream, UnixStream)> {
         let (parent, child_end) = UnixStream::pair().ok()?;

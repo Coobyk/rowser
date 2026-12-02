@@ -20,7 +20,7 @@ fn poll(s: &mut BrowserView, _clock: f64, tx: &mut Tx) -> bool {
     let mut events: Vec<(usize, TabEvent)> = Vec::new();
     while let Some(event) = s.inbox.try_recv() { events.push(event); }
     let mut changed = s.drain_events(events);
-    if s.bookmarks.has_changed() { changed = true; }
+    if s.bookmarks.has_changed() { s.bookmarks.reload(); changed = true; }
     if s.inspector_scroll_reset {
         tx.scroll_to_instant("dom-inspector", 0.0, 0.0);
         s.inspector_scroll_reset = false;
