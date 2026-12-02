@@ -1,6 +1,8 @@
 use std::collections::VecDeque;
 use std::future::{poll_fn, Future};
 use std::sync::{Arc, Mutex};
+
+type WakeHook = Arc<dyn Fn() + Send + Sync>;
 use std::task::{Poll, Waker};
 
 struct State<T> {
@@ -8,6 +10,7 @@ struct State<T> {
     waker: Option<Waker>,
     senders: usize,
     receiver_open: bool,
+    wake_hook: Option<WakeHook>,
 }
 
 pub struct Sender<T>(Arc<Mutex<State<T>>>);
@@ -19,6 +22,7 @@ pub fn channel<T>() -> (Sender<T>, Receiver<T>) {
         waker: None,
         senders: 1,
         receiver_open: true,
+        wake_hook: None,
     }));
     (Sender(state.clone()), Receiver(state))
 }
@@ -31,10 +35,13 @@ impl<T> Sender<T> {
                 return Err(value);
             }
             state.queue.push_back(value);
-            state.waker.take()
+            (state.waker.take(), state.wake_hook.clone())
         };
-        if let Some(waker) = waker {
+        if let Some(waker) = waker.0 {
             waker.wake();
+        }
+        if let Some(hook) = waker.1 {
+            hook();
         }
         Ok(())
     }
@@ -77,6 +84,10 @@ impl<T> Receiver<T> {
                 Poll::Pending
             }
         })
+    }
+
+    pub fn set_wake_hook(&mut self, hook: WakeHook) {
+        self.0.lock().unwrap().wake_hook = Some(hook);
     }
 
     pub fn try_recv(&self) -> Option<T> {
