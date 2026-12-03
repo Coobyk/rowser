@@ -1129,8 +1129,7 @@ pub struct FontCache {
     /// resolve_face memo: (weight, stretch, italic, first-char|u32::MAX) →
     /// family-list → face index. Cleared whenever `faces` mutates, so
     /// stale results can never survive a registration or clear.
-    resolved:
-        FxHashMap<(u16, u16, bool, u32), FxHashMap<Box<str>, Option<usize>>>,
+    resolved: FxHashMap<(u16, u16, bool, u32), FxHashMap<Box<str>, Option<usize>>>,
     resolved_count: usize,
     ctx: swash::scale::ScaleContext,
 }
@@ -1248,19 +1247,100 @@ impl FontCache {
                 }
             };
             for want in wants {
-                if let Some(idx) = self.best_face(&want, weight, stretch, italic, ch) {
-                    if !self.fonts.contains_key(&idx) {
-                        if let Some(font) =
-                            Font::load_indexed(&self.faces[idx].path, self.faces[idx].face_index)
-                        {
-                            self.fonts.insert(idx, font);
-                        }
+                if let Some(idx) = self.best_face(&want, weight, stretch, italic, ch, false) {
+                    if self.ensure_font(idx) {
+                        return Some(idx);
                     }
+                }
+            }
+        }
+        self.system_fallback(weight, stretch, italic, ch)
+    }
+
+    fn ensure_font(&mut self, idx: usize) -> bool {
+        if self.fonts.contains_key(&idx) {
+            return true;
+        }
+        let Some(font) = Font::load_indexed(&self.faces[idx].path, self.faces[idx].face_index)
+        else {
+            return false;
+        };
+        self.fonts.insert(idx, font);
+        true
+    }
+
+    fn system_fallback(
+        &mut self,
+        weight: u16,
+        stretch: u16,
+        italic: bool,
+        ch: Option<char>,
+    ) -> Option<usize> {
+        const SANS: &[&str] = &[
+            "liberation sans",
+            "noto sans",
+            "dejavu sans",
+            "geist",
+            "arial",
+            "helvetica",
+        ];
+        for want in SANS {
+            if let Some(idx) = self.best_face(want, weight, stretch, italic, ch, true) {
+                if self.ensure_font(idx) {
                     return Some(idx);
                 }
             }
         }
+        let mut candidates: Vec<(usize, u8, u32)> = self
+            .faces
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| !f.disabled && !f.registered)
+            .map(|(i, f)| {
+                let lc = &self.faces_lc[i];
+                let decorative = ["emoji", "symbol", "math", "dingbat", "icon"]
+                    .iter()
+                    .any(|k| lc.contains(k));
+                let class = if decorative {
+                    0
+                } else if lc.contains("mono") {
+                    1
+                } else if lc.contains("sans") {
+                    3
+                } else {
+                    2
+                };
+                (i, class, Self::face_score(f, weight, stretch, italic))
+            })
+            .collect();
+        candidates.sort_by(|a, b| b.1.cmp(&a.1).then(b.2.cmp(&a.2)));
+        for (idx, _, _) in candidates {
+            if self.ensure_font(idx) {
+                return Some(idx);
+            }
+        }
         None
+    }
+
+    fn face_score(f: &FontFace, weight: u16, stretch: u16, italic: bool) -> u32 {
+        let mut score = 1u32;
+        if f.italic == italic {
+            score += 4;
+        }
+        // nearest weight wins: ±50 gets 2, within 150 gets 1
+        let wd = (f.weight as i32 - weight as i32).unsigned_abs();
+        score += match wd {
+            0..=50 => 2,
+            51..=150 => 1,
+            _ => 0,
+        };
+        if (f.stretch as i32 - stretch as i32).unsigned_abs() <= 10 {
+            score += 1;
+        }
+        if f.registered {
+            score += 8;
+        }
+        score
     }
 
     /// Best face substring-matching `want` for (weight, stretch, italic,
@@ -1274,11 +1354,12 @@ impl FontCache {
         stretch: u16,
         italic: bool,
         ch: Option<char>,
+        system_only: bool,
     ) -> Option<usize> {
         let cp = ch.map(|c| c as u32);
         let mut best: Option<(usize, u32)> = None;
         for (i, f) in self.faces.iter().enumerate() {
-            if f.disabled || !self.faces_lc[i].contains(want) {
+            if f.disabled || (system_only && f.registered) || !self.faces_lc[i].contains(want) {
                 continue;
             }
             if !f.unicode_ranges.is_empty() {
@@ -1288,23 +1369,7 @@ impl FontCache {
                     }
                 }
             }
-            let mut score = 1u32;
-            if f.italic == italic {
-                score += 4;
-            }
-            // nearest weight wins: ±50 gets 2, within 150 gets 1
-            let wd = (f.weight as i32 - weight as i32).unsigned_abs();
-            score += match wd {
-                0..=50 => 2,
-                51..=150 => 1,
-                _ => 0,
-            };
-            if (f.stretch as i32 - stretch as i32).unsigned_abs() <= 10 {
-                score += 1;
-            }
-            if f.registered {
-                score += 8;
-            }
+            let score = Self::face_score(f, weight, stretch, italic);
             if best.is_none_or(|(_, s)| score > s) {
                 best = Some((i, score));
             }
@@ -1542,6 +1607,25 @@ mod tests {
         Font::load_indexed(&face.path, face.face_index).expect("load liberation")
     }
 
+    fn cache_with_faces(faces: Vec<FontFace>) -> FontCache {
+        let faces_lc = faces.iter().map(|f| f.family.to_lowercase()).collect();
+        FontCache {
+            faces,
+            faces_lc,
+            fonts: FxHashMap::default(),
+            glyphs: FxHashMap::default(),
+            resolved: FxHashMap::default(),
+            resolved_count: 0,
+            ctx: swash::scale::ScaleContext::new(),
+        }
+    }
+
+    fn aliased_face(family: &str) -> FontFace {
+        let mut face = liberation_face().clone();
+        face.family = family.into();
+        face
+    }
+
     #[test]
     fn parses_font() {
         let f = liberation();
@@ -1636,11 +1720,43 @@ mod tests {
     }
 
     #[test]
+    fn missing_family_prefers_liberation_then_other_sans_fallbacks() {
+        let mut c = cache_with_faces(vec![
+            aliased_face("dejavu sans"),
+            aliased_face("liberation sans"),
+        ]);
+        assert_eq!(c.resolve("missing family", false, false), Some(1));
+    }
+
+    #[test]
+    fn missing_family_falls_back_to_any_system_sans() {
+        let mut c = cache_with_faces(vec![
+            aliased_face("testonly serif"),
+            aliased_face("testonly sans"),
+        ]);
+        let idx = c.resolve("missing family", false, false).expect("fallback");
+        assert_eq!(idx, 1);
+        assert!(c.font(idx).is_some());
+    }
+
+    #[test]
+    fn missing_family_falls_back_to_any_system_font() {
+        let mut c = cache_with_faces(vec![aliased_face("testonly serif")]);
+        let idx = c.resolve("missing family", false, false).expect("fallback");
+        assert_eq!(idx, 0);
+        assert!(c.font(idx).is_some());
+    }
+
+    #[test]
     fn clear_registered_disables_web_faces() {
         let mut c = FontCache::new();
-        c.register_bytes("Gone Fam", &font_bytes(), 400, false, vec![])
+        let idx = c
+            .register_bytes("Gone Fam", &font_bytes(), 400, false, vec![])
             .unwrap();
         c.clear_registered();
-        assert!(c.resolve("gone fam", false, false).is_none());
+        let resolved = c
+            .resolve("gone fam", false, false)
+            .expect("system fallback");
+        assert_ne!(resolved, idx);
     }
 }
