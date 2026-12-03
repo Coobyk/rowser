@@ -4,15 +4,28 @@
 //! The pattern is parsed into an AST (`Node`) and matched by recursive
 //! backtracking with continuation-passing over `&[u16]` — JS strings are
 //! UTF-16: non-unicode patterns match code units, `u`/`v` patterns match
-//! whole code points (a surrogate pair is a single char). A global step
-//! cap keeps catastrophic backtracking from hanging the engine — when the
-//! cap is exceeded the match attempt fails rather than hanging.
+//! whole code points (a surrogate pair is a single char). A search-wide,
+//! input-scaled step cap keeps catastrophic backtracking from hanging the
+//! engine — when the cap is exceeded the search fails rather than hanging.
 
 use std::collections::HashSet;
 use std::rc::Rc;
 
-/// Max backtracking steps per match attempt.
-const MAX_STEPS: u64 = 1_000_000;
+/// Backtracking-step budget for one regex search, beyond a linear allowance
+/// for scanning the input. Making the budget cumulative across start
+/// positions bounds total matcher work instead of letting every position
+/// spend a fresh catastrophic-backtracking budget.
+const MAX_BACKTRACK_STEPS: u64 = 250_000;
+/// Steps allotted per input code unit for ordinary scanning/matching. The
+/// simple linear paths in a regex scan need a few matcher-node visits per
+/// position; 64 leaves ample room for capture/group wrappers while keeping
+/// the total bound linear in the input length.
+const SCAN_STEPS_PER_CHAR: u64 = 64;
+
+fn scan_step_limit(input_len: usize) -> u64 {
+    MAX_BACKTRACK_STEPS.saturating_add((input_len as u64).saturating_mul(SCAN_STEPS_PER_CHAR))
+}
+
 /// Max recursion depth in the matcher (stack safety on pathological input).
 const MAX_DEPTH: u32 = 4_000;
 
@@ -195,19 +208,32 @@ impl Regex {
 
     /// Leftmost match starting at or after `start` (honors `y`/sticky).
     pub fn exec(&self, s: &[u16], start: usize) -> Option<RxMatch> {
+        self.exec_guarded(s, start).0
+    }
+
+    /// `exec` plus whether matching ended because a safety guard fired.
+    /// The step budget is cumulative across the scan: once it is exhausted
+    /// the search stops rather than restarting the same expensive work with
+    /// a fresh budget at every later starting position.
+    pub(crate) fn exec_guarded(&self, s: &[u16], start: usize) -> (Option<RxMatch>, bool) {
         if start > s.len() {
-            return None;
+            return (None, false);
         }
+        let limit = scan_step_limit(s.len());
+        let mut steps = 0;
         if self.sticky {
-            return self.try_at(s, start);
+            let (m, guarded, _) = self.try_at_budgeted(s, start, steps, limit);
+            return (m, guarded);
         }
         let mut p = start;
         loop {
-            if let Some(m) = self.try_at(s, p) {
-                return Some(m);
+            let (m, guarded, used) = self.try_at_budgeted(s, p, steps, limit);
+            steps = used;
+            if m.is_some() || guarded {
+                return (m, guarded);
             }
             if p >= s.len() {
-                return None;
+                return (None, false);
             }
             p = self.advance(s, p);
         }
@@ -219,9 +245,16 @@ impl Regex {
         if from > s.len() {
             return None;
         }
+        let limit = scan_step_limit(s.len());
+        let mut steps = 0;
         let mut p = from;
         loop {
-            if let Some(m) = self.try_at(s, p) {
+            let (m, guarded, used) = self.try_at_budgeted(s, p, steps, limit);
+            steps = used;
+            if guarded {
+                return None;
+            }
+            if let Some(m) = m {
                 return Some(m);
             }
             if p >= s.len() {
@@ -233,14 +266,28 @@ impl Regex {
 
     /// Anchored match attempt at exactly `pos`.
     pub fn try_at(&self, s: &[u16], pos: usize) -> Option<RxMatch> {
+        self.try_at_budgeted(s, pos, 0, scan_step_limit(s.len())).0
+    }
+
+    /// Anchored match attempt with a caller-owned cumulative step budget.
+    /// Returns the match, whether the step/depth guard fired, and the total
+    /// number of steps consumed so far.
+    fn try_at_budgeted(
+        &self,
+        s: &[u16],
+        pos: usize,
+        steps: u64,
+        limit: u64,
+    ) -> (Option<RxMatch>, bool, u64) {
         let pos = self.boundary(s, pos);
         if pos > s.len() {
-            return None;
+            return (None, false, steps);
         }
         let mut c = Ctx {
             s,
             caps: vec![None; self.n_groups + 1],
-            steps: 0,
+            steps,
+            step_limit: limit,
             depth: 0,
             aborted: false,
             icase: self.ignore_case,
@@ -253,16 +300,25 @@ impl Regex {
             c2.end = e;
             true
         });
-        if !found || c.end == usize::MAX {
-            return None;
+        let used = c.steps;
+        if c.aborted {
+            return (None, true, used);
         }
+        if !found || c.end == usize::MAX {
+            return (None, false, used);
+        }
+        let end = c.end;
         let mut caps = c.caps;
-        caps[0] = Some((pos, c.end));
-        Some(RxMatch {
-            start: pos,
-            end: c.end,
-            caps,
-        })
+        caps[0] = Some((pos, end));
+        (
+            Some(RxMatch {
+                start: pos,
+                end,
+                caps,
+            }),
+            false,
+            used,
+        )
     }
 }
 
@@ -1417,6 +1473,7 @@ struct Ctx<'h> {
     s: &'h [u16],
     caps: Vec<Option<(usize, usize)>>,
     steps: u64,
+    step_limit: u64,
     depth: u32,
     aborted: bool,
     icase: bool,
@@ -1462,7 +1519,7 @@ fn mat<'h>(c: &mut Ctx<'h>, n: &Node, pos: usize, k: K<'_, 'h>) -> bool {
         return false;
     }
     c.steps += 1;
-    if c.steps > MAX_STEPS {
+    if c.steps > c.step_limit {
         c.aborted = true;
         return false;
     }
@@ -1561,7 +1618,7 @@ fn mat_bwd<'h>(c: &mut Ctx<'h>, n: &Node, pos: usize, k: K<'_, 'h>) -> bool {
         return false;
     }
     c.steps += 1;
-    if c.steps > MAX_STEPS {
+    if c.steps > c.step_limit {
         c.aborted = true;
         return false;
     }

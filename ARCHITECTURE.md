@@ -1,23 +1,23 @@
 # Rowser Architecture
 
-A web browser written in Rust + GPUI. Everything the browser *engine* does —
+A web browser written in Rust. Its chrome uses the Rune UI framework. Everything the browser *engine* does —
 parsing, layout, rasterization, networking, TLS, image codecs, text shaping —
 is written from scratch. No code from Chromium, Gecko, Ladybird, Servo, or any
-other browser. The only external dependencies are `gpui` itself (including its
-transitive dependencies, which are GPUI's internals, not ours) and `std`.
+other browser. The browser-process shell depends on Rune (including its
+transitive dependencies); the engine crates remain `std`-only.
 
 ## 0. Decisions (locked)
 
 | Question | Decision |
 |---|---|
 | Ambition | Full browser eventually (HTML + CSS + JS) |
-| Dependencies | Truly everything from scratch: std + GPUI only |
+| Dependencies | Engine truly from scratch: std-only engine crates; Rune only in the browser shell |
 | First meaningful milestone | Render styled HTML in a window |
 | Chrome features | Tabs + navigation, bookmarks & history, DOM inspector |
-| Content rasterization | Decided below (§4): software rasterizer → bitmap → GPUI |
+| Content rasterization | Decided below (§4): software rasterizer → bitmap → Rune pixels |
 | JavaScript | Deferred completely; DOM designed with a clean script-engine seam |
 | Process model | Multi-process from the start |
-| Platforms | Linux only (Wayland/X11 via GPUI) |
+| Platforms | Linux only (Wayland/X11 via Rune) |
 | Content source | HTTPS early — hand-written TLS lands early, not last |
 | Now | This document, then scaffold |
 
@@ -38,7 +38,7 @@ transitive dependencies, which are GPUI's internals, not ours) and `std`.
 
 ```
 ┌─────────────────────────────────────────────┐
-│ rowser (browser process — the GPUI app)     │
+│ rowser (browser process — the Rune app)     │
 │  chrome UI: tab strip, URL bar, menus       │
 │  bookmarks/history store, DOM inspector     │
 │  composites renderer bitmaps, routes input  │
@@ -54,7 +54,7 @@ transitive dependencies, which are GPUI's internals, not ours) and `std`.
 └────────┘    └────────┘    └────────┘
 ```
 
-- **rowser** — the single GPUI `Application`. Owns windows, tabs, the chrome
+- **rowser** — the single Rune application. Owns windows, tabs, the chrome
   UI, persistent storage, and a `TabManager` that supervises renderer children.
 - **rowser-renderer** — a small binary embedding the whole engine. One instance
   per tab (site isolation — per-origin processes — is a later refinement).
@@ -108,26 +108,25 @@ stderr (inherited → terminal, or a log file).
 ## 4. Display path — the rasterization decision
 
 **Chosen: software rasterizer inside the renderer → BGRA bitmap → IPC →
-GPUI `img()` element.**
+Rune `Pixels` element.**
 
 ```rust
-// browser process, inside the web-view Element::paint:
-window.paint_image(bounds, corner_radii, self.frame.clone(), 0, false)?;
-// or declaratively: img(ImageSource::Render(self.frame.clone()))
+// browser process: a Rune element displays the shared streaming pixel handle
+el().pixels_fit(tab.frame.clone().unwrap(), SurfaceFit::Fill)
 ```
 
-`gpui::RenderImage` wraps `image::Frame`, so the browser crate adds `image`
-**as a type shim only** (already a GPUI transitive dep — we never decode with
-it). `image::Frame::new(ImageBuffer::from_raw(w, h, bgra_bytes))`.
+The renderer sends premultiplied-effectively-opaque BGRA bytes. The browser
+swaps them to the straight-alpha sRGB RGBA format expected by `rune::Pixels`
+and streams them through the shared pixel handle.
 
-Why not display-list → GPUI primitives (the rejected alternative):
+Why not display-list → Rune primitives (the rejected alternative):
 
 - Web text must be shaped by *our* engine eventually; routing text through
-  GPUI's text system would be exactly the kind of "not from scratch" leak we
+  Rune's text system would be exactly the kind of "not from scratch" leak we
   ruled out — and a dead end for the real renderer.
 - Process isolation is cleanest at the bitmap boundary; the renderer stays
   fully headless-testable.
-- GPUI primitive semantics (gradients, blend modes, clipping) don't map 1:1 to
+- Rune primitive semantics (gradients, blend modes, clipping) don't map 1:1 to
   CSS; writing our own rasterizer teaches us what the GPU version will need.
 
 Escape hatch preserved: the rasterizer consumes a display list, and that list
@@ -138,9 +137,9 @@ browser process without touching the engine.
 
 ```
 rowser/                    cargo workspace
-├── Cargo.toml             # workspace members only; gpui is the sole external dep
+├── Cargo.toml             # workspace members; Rune is the browser shell dependency
 ├── crates/
-│   ├── rowser/            # BIN: GPUI app, chrome UI, tab mgr, storage   [gpui, image*]
+│   ├── rowser/            # BIN: Rune app, chrome UI, tab mgr, storage      [rune]
 │   ├── rowser-renderer/   # BIN: child process; hosts the engine        [std only]
 │   ├── rowser-ipc/        # framing, Encode/Decode, message types       [std]
 │   ├── rowser-sys/        # syscall wrappers: mmap, memfd, sendmsg, seccomp (later) [std + asm]
@@ -160,12 +159,9 @@ rowser/                    cargo workspace
 │   └── rowser-js/         # STUB — future JS engine, seam only          [std]
 ```
 
-\* `image` is a GPUI transitive dep used purely to wrap our BGRA bytes in
-`RenderImage`; decode/encode APIs are never called. Everything else is `std`.
-
 Dependency direction: `rowser-renderer` → engine crates; `rowser` (browser
-process) → only `rowser-ipc`, `rowser-sys`, `gpui`. The engine never depends
-on GPUI — enforced by the workspace graph, not by discipline.
+process) → only `rowser-ipc`, `rowser-sys`, `rune`. The engine never depends
+on Rune — enforced by the workspace graph, not by discipline.
 
 ## 6. Engine pipeline (inside a renderer)
 
@@ -221,7 +217,7 @@ all the JS support that exists until the engine lands.
 
 ## 7. Browser-process subsystems
 
-- **Chrome UI** — GPUI views: `TabStrip`, `UrlBar` (with scheme-aware
+- **Chrome UI** — Rune elements: `TabStrip`, `UrlBar` (with scheme-aware
   rendering), `NavButtons`, `WebView` (the `img` element + input routing),
   `InspectorPanel` (tree view fed by `DomSnapshot`).
 - **Tabs** — `TabManager { tab_id → Child, socket, last_frame, url, title }`;
@@ -249,7 +245,7 @@ all the JS support that exists until the engine lands.
 
 | M | Deliverable | Exit criteria |
 |---|---|---|
-| M0 | Scaffold: workspace, GPUI shell, spawn renderer, IPC echo, bitmap plumbing | Window shows a renderer-produced test pattern; tabs kill/respawn |
+| M0 | Scaffold: workspace, UI shell, spawn renderer, IPC echo, bitmap plumbing | Window shows a renderer-produced test pattern; tabs kill/respawn |
 | M1 | file:// + HTML parse + text-only layout | Local HTML renders as readable text w/ headings |
 | M2 | CSS parse + cascade + block/inline + colors/borders | **Styled-HTML milestone** — fixture page looks styled |
 | M3 | Chrome: tabs, URL bar, back/forward, bookmarks/history, DOM inspector | Daily-driveable on local pages |
@@ -266,9 +262,8 @@ all the JS support that exists until the engine lands.
   an exercise.
 - **`std` gaps** (mmap, SCM_RIGHTS, seccomp, `waitid`): handled by
   `rowser-sys` inline-asm syscalls — small, auditable, Linux-only.
-- **GPUI churn:** gpui 0.2.x is pre-1.0 and breaks APIs; we pin `=0.2.2`.
-- **`image` crate shim** for `RenderImage`: flagged, minimal, never used for
-  codec work. If a raw-pixel path appears in GPUI we drop it.
+- **Rune churn:** Rune is pre-release; the workspace pins an exact git rev and
+  patches its forked dependency lines to the same rev.
 - **Text shaping scope:** Latin-only for a long time; a `GPOS`/complex-script
   engine is its own project deferred past M6.
 - **Spec coverage vs. progress tension:** the tokenizer/cascade are written

@@ -5,23 +5,23 @@
 A web browser written from scratch in Rust — its own HTML parser, CSS
 engine, layout engine, rasterizer, PNG decoder, HTTP client, TLS 1.3 stack,
 and JavaScript interpreter. No code from Chromium, Gecko, Ladybird, or Servo.
-The only third-party dependencies are [GPUI](https://gpui.rs) (window/compositor
-shell for the chrome UI), `rustc-hash`, `swash` (text shaping), and the `image`
-crate as a type shim for `gpui::RenderImage` — everything the *engine* does
-is `std`-only.
+The browser chrome uses the [Rune](https://github.com/anomalyco/rune)
+window/compositor shell; engine-facing third-party dependencies are limited to
+`rustc-hash` and `swash` (text shaping). Everything the *engine* does is
+`std`-only.
 
-Linux only (Wayland/X11 via GPUI). ~62k lines of Rust across 14 crates.
+Linux only (Wayland/X11 via Rune). ~62k lines of Rust across 14 crates.
 
 ## Architecture
 
-Multi-process: the `rowser` GPUI app owns the chrome UI and tabs, and spawns
+Multi-process: the `rowser` Rune app owns the chrome UI and tabs, and spawns
 one `rowser-renderer` child per tab over a Unix socketpair (hand-rolled
 binary IPC, length-prefixed frames). The renderer fetches, parses, lays out,
 and rasterizes pages to BGRA bitmaps which the browser composites. A dead
 renderer kills one tab, not the browser — the UI offers a respawn button.
 
 ```
-┌─ rowser (GPUI app) ─────────────────────────────┐
+┌─ rowser (Rune app) ─────────────────────────────┐
 │ tab strip · URL bar · bookmarks/history · DOM   │
 │ inspector · input routing · bitmap compositing  │
 └───┬──────────────┬──────────────┬───────────────┘
@@ -127,6 +127,7 @@ Toolbar: `◀ ▶ ⟳` nav, `★` bookmark toggle, `◈` DOM inspector, `+` new 
 ## Testing
 
 ```sh
+cargo test -p rowser                            # browser chrome logic/headless UI tests
 cargo test --workspace --exclude rowser-tls   # engine + IPC tests
 cargo test -p rowser-tls                      # crypto KATs (RFC vectors)
 ```
@@ -145,8 +146,6 @@ AES-GCM, SHA-2).
   fast and not spec-complete
 - Hand-written TLS is the riskiest component — audited against RFC vectors,
   but it has not had independent security review. Treat accordingly.
-- The `xattr` crate is vendored under `vendor/` to fix a `gpui` transitive
-  dep against modern libc (see root `Cargo.toml` `[patch]` section).
 
 ## License
 

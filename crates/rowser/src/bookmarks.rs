@@ -65,7 +65,7 @@ impl Bookmarks {
         })
     }
 
-    fn reload(&mut self) {
+    pub fn reload(&mut self) {
         self.reload_at(SystemTime::now());
     }
 
@@ -119,6 +119,11 @@ impl Bookmarks {
 
     pub fn contains(&mut self, url: &str) -> bool {
         self.refresh();
+        self.contains_current(url)
+    }
+
+    /// Read-only membership check for the view pass; poll keeps entries fresh.
+    pub fn contains_current(&self, url: &str) -> bool {
         self.entries.iter().any(|entry| entry == url)
     }
 

@@ -358,7 +358,7 @@ fn base_style() -> Style {
         size: BASE_SIZE,
         bold: false,
         italic: false,
-        family: "liberation sans".into(),
+        family: "sans-serif".into(),
         transform: 0,
         color: BLACK,
         deco: TextDeco::NONE,
@@ -8872,8 +8872,7 @@ impl<'a> Layouter<'a> {
         } else {
             let r = self
                 .fonts
-                .resolve_face(&st.family, st.weight, st.stretch, st.italic, ch)
-                .or_else(|| self.fonts.resolve("liberation sans", false, false));
+                .resolve_face(&st.family, st.weight, st.stretch, st.italic, ch);
             let v = r.map(|i| i as u32).unwrap_or(u32::MAX);
             self.font_memo
                 .entry(Rc::clone(&st.family))

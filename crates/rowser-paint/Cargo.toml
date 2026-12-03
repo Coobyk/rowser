@@ -9,4 +9,6 @@ pollster = "0.4.0"
 rowser-image = { path = "../rowser-image" }
 rowser-layout = { path = "../rowser-layout" }
 rowser-text = { path = "../rowser-text" }
-wgpu = "30.0.2"
+# Pinned exactly so the whole workspace unifies on wgpu 30.0.1 — the line
+# Rune's patched wgpu-hal fork satisfies (30.0.2 would escape the patch).
+wgpu = "=30.0.1"
