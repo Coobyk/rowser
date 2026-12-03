@@ -1272,15 +1272,36 @@ mod tests {
 
     #[test]
     fn regex_catastrophic_backtrack_guard() {
-        // classic exponential pattern — must return quickly (step cap), not hang
-        let t = std::time::Instant::now();
-        let r = eval("var re = /(a+)+$/; re.test('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaX')");
-        assert!(r.is_ok());
-        assert!(matches!(r.unwrap(), Value::Bool(false)));
-        assert!(t.elapsed().as_secs() < 20);
-        // another: nested quantifier over long-ish input
-        let r = eval("var re = /(.*)*b/; re.test('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')");
-        assert!(r.is_ok());
+        // Classic exponential patterns. Wall-clock assertions are inherently
+        // load-sensitive, so test the actual contract directly: the engine's
+        // step guard fires and the RegExp operation still fails cleanly.
+        let re = crate::regexp::Regex::compile("(a+)+$", "").unwrap();
+        let input: Vec<u16> = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaX".encode_utf16().collect();
+        let (m, guard_fired) = re.exec_guarded(&input, 0);
+        assert!(m.is_none());
+        assert!(guard_fired);
+        assert!(!b(
+            "var re = /(a+)+$/; re.test('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaX')"
+        ));
+
+        // Another nested quantifier over long-ish input.
+        let re = crate::regexp::Regex::compile("(.*)*b", "").unwrap();
+        let input: Vec<u16> = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".encode_utf16().collect();
+        let (m, guard_fired) = re.exec_guarded(&input, 0);
+        assert!(m.is_none());
+        assert!(guard_fired);
+        assert!(!b(
+            "var re = /(.*)*b/; re.test('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')"
+        ));
+
+        // The search-wide budget includes a linear input allowance: ordinary
+        // scanning of a long string must not trip the catastrophic-backtrack
+        // guard merely because there are many start positions.
+        let re = crate::regexp::Regex::compile("z", "").unwrap();
+        let input = vec!['a' as u16; 300_000];
+        let (m, guard_fired) = re.exec_guarded(&input, 0);
+        assert!(m.is_none());
+        assert!(!guard_fired);
     }
 
     #[test]
