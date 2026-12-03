@@ -7,6 +7,19 @@ use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
 use std::time::Duration;
 
+fn renderer_exe() -> std::path::PathBuf {
+    if let Some(path) = std::env::var_os("CARGO_BIN_EXE_rowser-renderer") {
+        return path.into();
+    }
+    let exe = std::env::current_exe().unwrap();
+    let name = format!("rowser-renderer{}", std::env::consts::EXE_SUFFIX);
+    exe.ancestors()
+        .skip(1)
+        .map(|dir| dir.join(&name))
+        .find(|path| path.is_file())
+        .expect("built rowser-renderer binary")
+}
+
 struct Renderer {
     child: Child,
     events: Receiver<ToBrowser>,
@@ -18,7 +31,7 @@ impl Renderer {
     }
 
     fn with_js(enabled: bool) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rowser-renderer"))
+        let mut child = Command::new(renderer_exe())
             .env("ROWSER_JS", if enabled { "1" } else { "0" })
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
